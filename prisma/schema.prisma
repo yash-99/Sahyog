@@ -1,0 +1,645 @@
+// Content model for the Sahyog Vikas Foundation website (BRD section 8 and 7.8).
+// Every public content model has: status, publishedAt, createdAt, updatedAt (+ unique slug where it has a URL).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- enums
+
+enum Role {
+  SUPER_ADMIN
+  EDITOR
+  FUNDRAISING
+  FINANCE
+  VIEWER
+}
+
+enum ContentStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum PersonGroup {
+  LEADERSHIP
+  ADVISOR
+  STAFF
+}
+
+enum DocumentCategory {
+  ANNUAL_REPORT
+  NEWSLETTER
+  POLICY
+  FINANCIAL
+  REGISTRATION
+}
+
+enum VideoProvider {
+  YOUTUBE
+  VIMEO
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  INTERNSHIP
+  VOLUNTEER
+  CONTRACT
+}
+
+enum FormType {
+  VOLUNTEER
+  INTERNSHIP
+  CORPORATE
+  SCHOOL
+  CONTACT
+  CAREERS
+}
+
+enum SubmissionStatus {
+  NEW
+  IN_REVIEW
+  CLOSED
+}
+
+enum SubscriberStatus {
+  PENDING
+  CONFIRMED
+  UNSUBSCRIBED
+}
+
+enum NavLocation {
+  HEADER
+  FOOTER_QUICK
+  FOOTER_LEGAL
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  PUBLISH
+  UNPUBLISH
+  SCHEDULE
+  ARCHIVE
+  RESTORE
+  DELETE
+}
+
+// ---------------------------------------------------------------- users and audit
+
+model User {
+  id               String     @id @default(cuid())
+  name             String
+  email            String     @unique
+  passwordHash     String
+  role             Role       @default(VIEWER)
+  active           Boolean    @default(true)
+  lastLoginAt      DateTime?
+  twoFactorEnabled Boolean    @default(false) // FR-100: 2FA not implemented yet (docs/todo-2fa.md)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  auditLogs        AuditLog[]
+  assets           Asset[]
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  userId      String?
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userEmail   String? // kept if the user is later deleted
+  action      AuditAction
+  entityType  String
+  entityId    String
+  entityLabel String?
+  changes     Json? // { field: { from, to } }
+  createdAt   DateTime    @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model RateLimitHit {
+  id        String   @id @default(cuid())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+}
+
+model SlugRedirect {
+  id         String   @id @default(cuid())
+  entityType String
+  oldSlug    String
+  newSlug    String
+  createdAt  DateTime @default(now())
+
+  @@unique([entityType, oldSlug])
+}
+
+// ---------------------------------------------------------------- media
+
+/// Uploaded or bundled image. `url` is what the site renders. Alt text is required before publishing (FR-104).
+model Asset {
+  id          String   @id @default(cuid())
+  key         String?  @unique // storage key in the media bucket; null for bundled /images/* files
+  url         String
+  filename    String
+  mimeType    String
+  width       Int?
+  height      Int?
+  sizeBytes   Int?
+  alt         String   @default("")
+  createdById String?
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  pageHero        Page[]           @relation("PageHero")
+  pageOg          Page[]           @relation("PageOg")
+  programmeHero   Programme[]      @relation("ProgrammeHero")
+  programmeOg     Programme[]      @relation("ProgrammeOg")
+  campaignImage   Campaign[]       @relation("CampaignImage")
+  campaignOg      Campaign[]       @relation("CampaignOg")
+  storyImage      Story[]          @relation("StoryImage")
+  storyOg         Story[]          @relation("StoryOg")
+  blogCover       BlogPost[]       @relation("BlogCover")
+  blogOg          BlogPost[]       @relation("BlogOg")
+  videoThumb      Video[]
+  personPhoto     Person[]
+  partnerLogo     Partner[]
+  accreditation   Accreditation[]
+  eventImage      Event[]
+  heroSlides      HeroSlide[]
+  galleryItems    GalleryItem[]
+}
+
+// ---------------------------------------------------------------- pages and programmes
+
+model Page {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  summary         String?
+  heroImageId     String?
+  heroImage       Asset?        @relation("PageHero", fields: [heroImageId], references: [id], onDelete: SetNull)
+  body            Json
+  metaTitle       String?
+  metaDescription String?
+  ogImageId       String?
+  ogImage         Asset?        @relation("PageOg", fields: [ogImageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  navItems        NavigationItem[]
+
+  @@index([status, publishedAt])
+}
+
+model Programme {
+  id              String        @id @default(cuid())
+  name            String
+  slug            String        @unique
+  summary         String
+  heroImageId     String?
+  heroImage       Asset?        @relation("ProgrammeHero", fields: [heroImageId], references: [id], onDelete: SetNull)
+  body            Json
+  parentId        String?
+  parent          Programme?    @relation("SubProgrammes", fields: [parentId], references: [id], onDelete: SetNull)
+  subProgrammes   Programme[]   @relation("SubProgrammes")
+  displayOrder    Int           @default(0)
+  metaTitle       String?
+  metaDescription String?
+  ogImageId       String?
+  ogImage         Asset?        @relation("ProgrammeOg", fields: [ogImageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  statistics      Statistic[]
+  campaigns       Campaign[]
+  stories         Story[]
+
+  @@index([status, publishedAt])
+  @@index([parentId])
+}
+
+/// Structured impact figures shared by the homepage and programme pages (FR-002, FR-023).
+model Statistic {
+  id             String     @id @default(cuid())
+  key            String     @unique
+  label          String
+  value          Int
+  suffix         String?
+  unit           String?
+  programmeId    String?
+  programme      Programme? @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  showOnHomepage Boolean    @default(false)
+  displayOrder   Int        @default(0)
+  valueUpdatedAt DateTime   @default(now())
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+
+model Campaign {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  description     String
+  story           Json
+  imageId         String?
+  image           Asset?        @relation("CampaignImage", fields: [imageId], references: [id], onDelete: SetNull)
+  videoUrl        String?
+  startDate       DateTime
+  endDate         DateTime
+  featured        Boolean       @default(false)
+  programmeId     String?
+  programme       Programme?    @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  metaTitle       String?
+  metaDescription String?
+  ogImageId       String?
+  ogImage         Asset?        @relation("CampaignOg", fields: [ogImageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([startDate, endDate])
+}
+
+// ---------------------------------------------------------------- stories, blog, press, media
+
+model Story {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  category        String
+  excerpt         String?
+  imageId         String?
+  image           Asset?        @relation("StoryImage", fields: [imageId], references: [id], onDelete: SetNull)
+  body            Json
+  author          String?
+  videoUrl        String?
+  programmeId     String?
+  programme       Programme?    @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  metaTitle       String?
+  metaDescription String?
+  ogImageId       String?
+  ogImage         Asset?        @relation("StoryOg", fields: [ogImageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([category])
+}
+
+model Tag {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  slug      String     @unique
+  posts     BlogPost[]
+  createdAt DateTime   @default(now())
+}
+
+model BlogPost {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  category        String
+  tags            Tag[]
+  author          String
+  excerpt         String?
+  coverImageId    String?
+  coverImage      Asset?        @relation("BlogCover", fields: [coverImageId], references: [id], onDelete: SetNull)
+  body            Json
+  readingTime     Int           @default(1)
+  metaTitle       String?
+  metaDescription String?
+  ogImageId       String?
+  ogImage         Asset?        @relation("BlogOg", fields: [ogImageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([category])
+}
+
+model PressRelease {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  summary         String
+  body            Json?
+  fileKey         String? // PDF in the private bucket; served only while PUBLISHED
+  fileName        String?
+  fileSize        Int?
+  metaTitle       String?
+  metaDescription String?
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+model MediaCoverage {
+  id          String        @id @default(cuid())
+  title       String
+  sourceName  String
+  coverageDate DateTime
+  url         String
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+model Video {
+  id          String        @id @default(cuid())
+  title       String
+  description String?
+  videoDate   DateTime
+  provider    VideoProvider
+  videoId     String
+  thumbnailId String?
+  thumbnail   Asset?        @relation(fields: [thumbnailId], references: [id], onDelete: SetNull)
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+}
+
+model Document {
+  id          String           @id @default(cuid())
+  title       String
+  description String?
+  year        Int
+  category    DocumentCategory
+  fileKey     String? // PDF in the private bucket; served only while PUBLISHED
+  fileName    String?
+  fileSize    Int?
+  mimeType    String?          @default("application/pdf")
+  status      ContentStatus    @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([year, category])
+}
+
+// ---------------------------------------------------------------- about
+
+model Person {
+  id           String        @id @default(cuid())
+  name         String
+  designation  String
+  group        PersonGroup
+  photoId      String?
+  photo        Asset?        @relation(fields: [photoId], references: [id], onDelete: SetNull)
+  bio          String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([group, displayOrder])
+}
+
+model Milestone {
+  id          String        @id @default(cuid())
+  year        Int
+  title       String
+  description String?
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([year])
+}
+
+model Partner {
+  id           String        @id @default(cuid())
+  name         String
+  logoId       String?
+  logo         Asset?        @relation(fields: [logoId], references: [id], onDelete: SetNull)
+  url          String?
+  category     String?
+  description  String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Accreditation {
+  id           String        @id @default(cuid())
+  title        String
+  description  String
+  logoId       String?
+  logo         Asset?        @relation(fields: [logoId], references: [id], onDelete: SetNull)
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Location {
+  id           String   @id @default(cuid())
+  state        String
+  district     String?
+  description  String?
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model GalleryItem {
+  id           String        @id @default(cuid())
+  imageId      String
+  image        Asset         @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  caption      String?
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+// ---------------------------------------------------------------- careers and events
+
+model JobPosting {
+  id          String           @id @default(cuid())
+  title       String
+  slug        String           @unique
+  location    String
+  type        JobType
+  description Json
+  closingDate DateTime?
+  status      ContentStatus    @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  submissions FormSubmission[]
+
+  @@index([status, publishedAt])
+}
+
+model Event {
+  id              String        @id @default(cuid())
+  title           String
+  slug            String        @unique
+  startsAt        DateTime
+  endsAt          DateTime?
+  venue           String
+  description     Json
+  registrationUrl String?
+  imageId         String?
+  image           Asset?        @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([startsAt])
+}
+
+// ---------------------------------------------------------------- homepage, navigation, settings
+
+model HeroSlide {
+  id           String        @id @default(cuid())
+  headline     String
+  subtext      String
+  imageId      String?
+  image        Asset?        @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  ctaLabel     String
+  ctaHref      String
+  displayOrder Int           @default(0)
+  status       ContentStatus @default(DRAFT)
+  publishedAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model SdgGoal {
+  id           String   @id @default(cuid())
+  number       Int      @unique
+  title        String
+  color        String
+  relatedTo    String?
+  displayOrder Int      @default(0)
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model GovernmentScheme {
+  id           String   @id @default(cuid())
+  name         String
+  alignment    String
+  displayOrder Int      @default(0)
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model HomepageSection {
+  id           String   @id @default(cuid())
+  key          String   @unique
+  label        String
+  displayOrder Int      @default(0)
+  enabled      Boolean  @default(true)
+  updatedAt    DateTime @updatedAt
+}
+
+model NavigationItem {
+  id           String           @id @default(cuid())
+  location     NavLocation      @default(HEADER)
+  label        String
+  url          String?
+  pageId       String?
+  page         Page?            @relation(fields: [pageId], references: [id], onDelete: SetNull)
+  parentId     String?
+  parent       NavigationItem?  @relation("NavChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children     NavigationItem[] @relation("NavChildren")
+  displayOrder Int              @default(0)
+  openInNewTab Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([location, parentId, displayOrder])
+}
+
+model SocialLink {
+  id           String   @id @default(cuid())
+  platform     String
+  label        String
+  url          String
+  displayOrder Int      @default(0)
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------- forms and newsletter
+
+model FormSubmission {
+  id             String           @id @default(cuid())
+  formType       FormType
+  data           Json
+  attachmentKey  String? // private bucket
+  attachmentName String?
+  attachmentSize Int?
+  jobPostingId   String?
+  jobPosting     JobPosting?      @relation(fields: [jobPostingId], references: [id], onDelete: SetNull)
+  status         SubmissionStatus @default(NEW)
+  internalNote   String?
+  ipHash         String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([formType, status])
+  @@index([createdAt])
+}
+
+model Subscriber {
+  id             String           @id @default(cuid())
+  email          String           @unique
+  status         SubscriberStatus @default(PENDING)
+  consentText    String
+  consentAt      DateTime?
+  confirmedAt    DateTime?
+  unsubscribedAt DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([status])
+}

@@ -1,0 +1,12 @@
+node_modules
+.next
+lib/generated
+prisma/migrations
+public
+docs/*.pdf
+package-lock.json
+docs/BRD_NGO_Dynamic_Website.md
+docs/Claude_Code_Prompts_NGO_Website.md
+test-results
+playwright-report
+.env.example
